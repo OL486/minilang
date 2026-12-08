@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -69,6 +70,43 @@ func runBench(o options) {
 		fmt.Printf("  中位数:   %s\n", fmtDur(median))
 		fmt.Printf("  Go 堆: 运行前 %s -> 运行后 %s（差 %s）\n",
 			semantics.HumanBytes(heapBefore), semantics.HumanBytes(heapAfter), semantics.SignedBytes(int64(heapAfter)-int64(heapBefore)))
+	} else if o.engine == "native" {
+		// M3 起 native 支持函数调用，递归 fib 可直接跑。翻译+
+		// 装入只做一次，计时只覆盖执行（与 VM 路径同口径）。
+		fn, ok := s.compile(stmts, "<bench>", benchSource)
+		if !ok {
+			os.Exit(1)
+		}
+		prog, err := s.native.Compile(fn.Chunk)
+		if err != nil {
+			fmt.Fprintln(o.errOut, "执行失败:", err)
+			os.Exit(1)
+		}
+		defer prog.Close()
+		heapBefore := readHeap()
+		if _, err := prog.Run(); err != nil { // 预热
+			fmt.Fprintln(o.errOut, "执行失败:", err)
+			os.Exit(1)
+		}
+		for i := 0; i < benchRuns; i++ {
+			start := time.Now()
+			if _, err := prog.Run(); err != nil {
+				fmt.Fprintln(o.errOut, "执行失败:", err)
+				os.Exit(1)
+			}
+			times = append(times, time.Since(start))
+		}
+		heapAfter := readHeap()
+		if res, ok := s.native.LookupGlobal("benchResult"); ok {
+			result, _ = semantics.FormatPrimitive(math.Float64frombits(res.Pay))
+		}
+		median := medianDuration(times)
+		fmt.Printf("  fib(30) = %s\n", result)
+		fmt.Printf("  五次耗时: %s\n", joinDurations(times))
+		fmt.Printf("  中位数:   %s\n", fmtDur(median))
+		// native 没有 VM 对象堆（值在槽位与 Go 侧表里），报 Go 堆差。
+		fmt.Printf("  Go 堆: 运行前 %s -> 运行后 %s（差 %s）\n",
+			semantics.HumanBytes(heapBefore), semantics.HumanBytes(heapAfter), semantics.SignedBytes(int64(heapAfter)-int64(heapBefore)))
 	} else {
 		// 编译一次（反汇编在这里打印一次），只计时执行，不含编译。
 		fn, ok := s.compile(stmts, "<bench>", benchSource)
@@ -76,13 +114,13 @@ func runBench(o options) {
 			os.Exit(1)
 		}
 		statsBefore := s.vm.Stats()
-		if _, err := s.runCompiled(fn); err != nil { // 预热
+		if _, err := s.runCompiled(fn, "<bench>"); err != nil { // 预热
 			fmt.Fprintln(o.errOut, "执行失败:", err)
 			os.Exit(1)
 		}
 		for i := 0; i < benchRuns; i++ {
 			start := time.Now()
-			if _, err := s.runCompiled(fn); err != nil {
+			if _, err := s.runCompiled(fn, "<bench>"); err != nil {
 				fmt.Fprintln(o.errOut, "执行失败:", err)
 				os.Exit(1)
 			}

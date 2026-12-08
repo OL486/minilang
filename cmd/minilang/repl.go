@@ -140,7 +140,7 @@ func runREPLIO(o options, in io.Reader, out io.Writer, histPath string) {
 			case cmd == ":quit" || cmd == ":q" || cmd == "exit":
 				return
 			case cmd == ":help" || cmd == ":h":
-				fmt.Fprint(out, "  :help    帮助\n  :quit    退出\n  :gc      立即执行一次标记-清除\n  :stats   查看对象堆统计\n  :load <file>  执行文件内容\n  :engine [tree|vm]  查看/切换执行引擎（切换后新建会话）\n  :history  查看输入历史\n")
+				fmt.Fprint(out, "  :help    帮助\n  :quit    退出\n  :gc      立即执行一次标记-清除\n  :stats   查看对象堆统计\n  :load <file>  执行文件内容\n  :engine [tree|vm|native]  查看/切换执行引擎（切换后新建会话）\n  :history  查看输入历史\n")
 				continue
 			case cmd == ":gc":
 				if s.vm != nil {
@@ -173,16 +173,16 @@ func runREPLIO(o options, in io.Reader, out io.Writer, histPath string) {
 			case strings.HasPrefix(cmd, ":engine ") || strings.HasPrefix(cmd, ":engine\t"):
 				fields := strings.Fields(cmd)
 				if len(fields) != 2 {
-					fmt.Fprintln(out, "  用法: :engine tree|vm")
+					fmt.Fprintln(out, "  用法: :engine tree|vm|native")
 					continue
 				}
 				switch fields[1] {
-				case "vm", "tree":
+				case "vm", "tree", "native":
 					o.engine = fields[1]
 					s = newSession(o)
 					fmt.Fprintf(out, "  已切换到 %s 引擎（新会话，之前定义的变量已清空）\n", fields[1])
 				default:
-					fmt.Fprintf(out, "  未知引擎 %q，可选 vm | tree\n", fields[1])
+					fmt.Fprintf(out, "  未知引擎 %q，可选 vm | tree | native\n", fields[1])
 				}
 				continue
 			case strings.HasPrefix(cmd, ":load ") || strings.HasPrefix(cmd, ":load\t"):

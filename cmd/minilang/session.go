@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -8,9 +9,11 @@ import (
 	"strconv"
 
 	"github.com/OL486/minilang/internal/ast"
+	"github.com/OL486/minilang/internal/codegen"
 	"github.com/OL486/minilang/internal/compiler"
 	"github.com/OL486/minilang/internal/diag"
 	"github.com/OL486/minilang/internal/lexer"
+	"github.com/OL486/minilang/internal/native"
 	"github.com/OL486/minilang/internal/parser"
 	"github.com/OL486/minilang/internal/token"
 	"github.com/OL486/minilang/internal/treewalk"
@@ -23,6 +26,7 @@ type session struct {
 	opt    options
 	vm     *vm.VM
 	interp *treewalk.Interp
+	native *codegen.Runner
 }
 
 func newSession(o options) *session {
@@ -35,6 +39,8 @@ func newSession(o options) *session {
 		}
 		s.interp = treewalk.New(o.out)
 	} else {
+		// native 引擎也要建 VM：编译器需要它作 Allocator 分配函数与
+		// 字符串常量；执行走原生代码，不经过 VM 的分派循环。
 		s.vm = vm.NewVM(o.out)
 		if o.gcOff {
 			s.vm.SetGCEnabled(false)
@@ -42,6 +48,23 @@ func newSession(o options) *session {
 		if o.trace {
 			s.vm.SetTrace(true)
 		}
+		if o.engine == "native" {
+			s.native = codegen.NewRunner(o.out)
+			// 与 --trace 对 tree 的处理一致：不支持的开关明确提示，
+			// 不静默忽略，程序仍正常执行。
+			if o.trace {
+				fmt.Fprintln(o.errOut, "--trace 仅支持 VM 引擎：native 引擎没有逐指令跟踪（程序仍会正常执行）")
+			}
+			if o.stats {
+				fmt.Fprintln(o.errOut, "--stats 仅支持 VM 引擎：native 引擎没有对象堆统计（程序仍会正常执行）")
+			}
+			if o.gcOff {
+				fmt.Fprintln(o.errOut, "--gc-off 仅支持 VM 引擎：native 引擎没有 GC（程序仍会正常执行）")
+			}
+		}
+	}
+	if o.dumpAsm && o.engine != "native" {
+		fmt.Fprintln(o.errOut, "--dump-asm 仅支持 native 引擎（程序仍会正常执行）")
 	}
 	return s
 }
@@ -92,9 +115,32 @@ func (s *session) runTree(stmts []ast.Stmt) error {
 	return s.interp.Run(stmts)
 }
 
-// runCompiled 执行一个已编译好的脚本函数（仅 VM 引擎）。
-func (s *session) runCompiled(fn *vm.ObjFunction) (vm.Value, error) {
+// runCompiled 执行一个已编译好的脚本函数（VM 或 native 引擎）。
+func (s *session) runCompiled(fn *vm.ObjFunction, name string) (vm.Value, error) {
+	if s.opt.engine == "native" {
+		return s.runNative(fn, name)
+	}
 	return s.vm.RunScript(fn)
+}
+
+// runNative 把脚本 Chunk 翻译成机器码并执行（native 引擎）。
+// --dump-asm 在这里打印：翻译完成后、执行之前，与 --dump-bytecode
+// 在 compile 里的位置对应。M3 起函数调用与闭包均可翻译执行；
+// 翻译期错误（如未知操作码）以错误返回，reportRuntime 会渲染。
+func (s *session) runNative(fn *vm.ObjFunction, name string) (vm.Value, error) {
+	prog, err := s.native.Compile(fn.Chunk)
+	if err != nil {
+		if errors.Is(err, native.ErrUnsupported) {
+			return vm.NilValue(), errors.New("native 引擎仅支持 linux/amd64，请改用 --engine=vm")
+		}
+		return vm.NilValue(), err
+	}
+	defer prog.Close()
+	if s.opt.dumpAsm {
+		fmt.Fprint(s.opt.out, prog.DumpAsmNamed(name))
+	}
+	_, err = prog.Run()
+	return vm.NilValue(), err
 }
 
 // runParsed 执行已解析的语句：tree 直接跑，VM 先编译再跑。
@@ -116,11 +162,11 @@ func (s *session) runParsed(stmts []ast.Stmt, name, src string) bool {
 	}
 
 	// ---- S7/S8: 执行 ----
-	if _, err := s.runCompiled(fn); err != nil {
+	if _, err := s.runCompiled(fn, name); err != nil {
 		reportRuntime(s.opt.errOut, src, err)
 		return false
 	}
-	if s.opt.stats {
+	if s.opt.stats && s.opt.engine == "vm" {
 		printStats(s.opt.out, s.vm)
 	}
 	return true

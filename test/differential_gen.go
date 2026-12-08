@@ -40,6 +40,7 @@ type diffGen struct {
 	counter     int              //  fresh 名字计数器
 	blockDepth  int              // 当前块嵌套深度：只在 0 时才生成函数声明
 	called      map[string]bool  // 当前函数体内调用过的函数（生成 bounded 用）
+	noFn        bool             // true 时不生成函数声明/调用（native M1 差分用）
 }
 
 func newDiffGen(seed int64) *diffGen {
@@ -389,7 +390,7 @@ func (g *diffGen) stmt(retType string) string {
 	default:
 		// 嵌套函数声明（闭包：体内可引用外层变量）。
 		// 只在块深度 0 时生成，见 blockStmts 的注释。
-		if g.blockDepth == 0 {
+		if g.blockDepth == 0 && !g.noFn {
 			if s := g.fnDecl(1); s != "" {
 				return s
 			}
@@ -496,6 +497,27 @@ func (g *diffGen) fnDecl(depth int) string {
 
 // program 生成一整个程序：先放几个固定模板的辅助函数
 // （递归、闭包工厂、带副作用的短路探针），再接随机主语句。
+// programNoFn 生成不含函数声明与调用的程序。native 差分在
+// M1/M2 用它（当时只翻译无调用的脚本子集），M3 起改用 program
+// 做含函数的三路比对；此函数保留作无函数子集的隔离回归入口。
+// 语句生成与 program 共用同一套 stmt/expr，只是关掉函数模板
+// 与函数声明。
+func (g *diffGen) programNoFn() string {
+	g.noFn = true
+	var b strings.Builder
+	n := 5 + g.r.Intn(8)
+	for i := 0; i < n; i++ {
+		// 偶尔生成顶层 return（与 program 的覆盖一致）：
+		// 编译器拒绝时两引擎同报编译错误，native 不会走到翻译。
+		if g.r.Intn(18) == 0 {
+			fmt.Fprintf(&b, "return %s;\n", g.expr(2, "any"))
+			continue
+		}
+		b.WriteString(g.stmt(""))
+	}
+	return b.String()
+}
+
 func (g *diffGen) program() string {
 	var b strings.Builder
 
