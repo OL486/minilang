@@ -46,6 +46,12 @@ print c1();   // 3
 保留 tree 引擎不是为了怀旧：它是 VM 的**语义参照物**。
 VM 里任何一处语义写错，都可以用 `diff <(minilang run x.ml) <(minilang run x.ml --engine=tree)` 定位。
 
+第三个引擎 `--engine=native`（仅 linux/amd64）把字节码翻译成 x86-64
+机器码执行，覆盖全部语言（含函数调用与闭包，调用经驱动层递归执行，
+native 到 native 的直连调用在 M4）；输出与错误文案同样要求与 VM
+逐字一致，由差分测试强制。
+设计与验收记录见 [`docs/06-native-codegen.md`](docs/06-native-codegen.md)。
+
 ---
 
 ## 安装
@@ -127,6 +133,7 @@ minilang bench --engine=tree    # tree-walking（S5 基线）
 minilang run x.ml --dump-tokens      # token 流：类型 / 字面量 / 行号
 minilang run x.ml --dump-ast         # 语法树：缩进树形
 minilang run x.ml --dump-bytecode    # 反汇编：偏移 / 行:列 / opcode / 操作数 / 常量池
+minilang run x.ml --dump-asm --engine=native  # 原生机器码的带注释汇编
 minilang run x.ml --trace            # 逐指令跟踪：pc / opcode / 栈顶（仅 VM 引擎）
 ```
 

@@ -87,6 +87,13 @@ examples: build
 			echo "FAIL $$f"; fail=1; \
 		fi; \
 	done; \
+	if [ "$$(uname -s)-$$(uname -m)" = "Linux-x86_64" ]; then \
+		if diff -q <(./$(OUT) run examples/01-basics.ml) <(./$(OUT) run examples/01-basics.ml --engine=native) >/dev/null 2>&1; then \
+			echo "OK   examples/01-basics.ml (native)"; \
+		else \
+			echo "FAIL examples/01-basics.ml (native)"; fail=1; \
+		fi; \
+	fi; \
 	exit $$fail
 
 ## repl: 启动交互式解释器
